@@ -1,0 +1,298 @@
+以下是一份面向“话本”移动版 Flutter 项目的技术文档，详述人物卡高级构建的设计与实现。
+
+---
+
+# 傻瓜酒馆人物卡高级构建
+
+## 1. 概述
+
+人物卡（Character Card）是“话本”叙事引擎的基石，它定义了 AI 所扮演角色的：
+- 基本信息（名称、头像）
+- 人格描述（用于提示词第二层）
+- 情绪映射（覆盖默认表情，实现角色专属 Emoji 反应）
+- 关联世界书（条件触发的世界观补充）
+
+高级构建指通过 **可视化编辑器** 创建和调整上述内容，支持自定义表情映射、多条件世界书绑定，并在保存后实时影响提示词生成与 UI 表现。
+
+> 本文档面向开发者，采用 TDD 流，所有示例均基于 `flutter_test` + `mocktail`。
+
+---
+
+## 2. 数据库模型
+
+在 `lib/core/database/tables.dart` 中，`Characters` 表已有 `expressionMap TEXT` 字段，存储 JSON 字符串。此外需建立一对多关系：一个角色可有多条世界书条目（已在 `WorldEntries` 表通过 `characterId` 关联）。
+
+### 2.1 表结构
+
+```dart
+// characters 表（drift 定义）
+class Characters extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+  TextColumn get avatar => text().nullable()();
+  TextColumn get personality => text()();
+  TextColumn get expressionMap => text().nullable()(); // 自定义表情映射 JSON
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+// world_entries 表
+class WorldEntries extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get characterId => integer().customConstraint('REFERENCES characters(id) ON DELETE CASCADE')();
+  TextColumn get key => text()();
+  TextColumn get content => text()();
+  TextColumn get triggerMode => text().withDefault(const Constant('keyword'))();
+  TextColumn get condition => text().nullable()();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+```
+
+### 2.2 数据库迁移测试
+
+```dart
+test('characters table has expressionMap column', () async {
+  final db = await createTestDatabase();
+  final char = Character(
+    name: '测试角色',
+    personality: '温柔',
+    expressionMap: '{"开心":"😊","悲伤":"😢"}',
+  );
+  final id = await db.charactersDao.insertCharacter(char);
+  final fetched = await db.charactersDao.getCharacter(id);
+  expect(fetched!.expressionMap, '{"开心":"😊","悲伤":"😢"}');
+});
+```
+
+---
+
+## 3. 情绪映射编辑器
+
+### 3.1 默认映射（`lib/core/expression_map.dart`）
+
+```dart
+const defaultExpressionMap = {
+  '开心': '😄',
+  '悲伤': '😢',
+  '愤怒': '😡',
+  '惊讶': '😲',
+  '害羞': '😳',
+  '困惑': '😕',
+  '邪恶': '😈',
+  '傲娇': '😤',
+  '无聊': '😑',
+  '恐惧': '😨',
+  '期待': '🤩',
+  '得意': '😏',
+};
+```
+
+### 3.2 合并逻辑（角色优先）
+
+```dart
+Map<String, String> resolveExpressionMap(String? customJson) {
+  if (customJson == null) return defaultExpressionMap;
+  final custom = jsonDecode(customJson) as Map<String, dynamic>;
+  return {
+    ...defaultExpressionMap,
+    ...custom.map((k, v) => MapEntry(k, v.toString())),
+  };
+}
+```
+
+### 3.3 编辑器 UI
+
+创建 `ExpressionMapEditor` 组件，使用 `GridView` 展示所有情绪及其当前 Emoji，点击弹出对话框选择自定义表情。
+
+```dart
+class ExpressionMapEditor extends StatelessWidget {
+  final Map<String, String> expressionMap;
+  final ValueChanged<Map<String, String>> onChanged;
+  // ...
+}
+```
+
+**Widget 测试示例：**
+
+```dart
+testWidgets('tapping an emotion opens emoji picker', (tester) async {
+  await tester.pumpWidget(MaterialApp(home: ExpressionMapEditor(
+    expressionMap: {'开心': '😊'},
+    onChanged: (_) {},
+  )));
+  await tester.tap(find.text('😊'));
+  await tester.pumpAndSettle();
+  expect(find.byType(EmojiPickerDialog), findsOneWidget);
+});
+```
+
+### 3.4 保存至数据库
+
+通过 `CharactersRepository` 更新 `expressionMap` 字段，并触发 UI 刷新。
+
+---
+
+## 4. 世界书关联管理
+
+### 4.1 在角色编辑页面嵌入世界书列表
+
+- 展示当前角色所有世界书条目。
+- 支持新建、编辑、删除条目。
+- 针对每条条目可设置 `triggerMode` 和 `condition`。
+
+### 4.2 触发模式与条件
+
+- **keyword**：匹配用户或 AI 消息中的关键词（逗号分隔）。
+- **scene**：根据当前场景状态（如 `timeOfDay=night`）触发，`condition` 字段存储 JSON 条件。
+- **always**：始终注入。
+
+条件验证器（用于表单）：
+
+```dart
+String? validateCondition(String mode, String? condition) {
+  if (mode == 'scene') {
+    if (condition == null || condition.isEmpty) return '请输入场景条件';
+    try {
+      jsonDecode(condition);
+    } catch (_) {
+      return 'JSON 格式错误';
+    }
+  }
+  return null;
+}
+```
+
+**单元测试：**
+
+```dart
+test('scene mode requires valid JSON condition', () {
+  expect(validateCondition('scene', 'not json'), isNotNull);
+  expect(validateCondition('scene', '{"timeOfDay":"night"}'), isNull);
+});
+```
+
+### 4.3 关联关系约束
+
+删除角色时，需级联删除其世界书条目。测试该行为：
+
+```dart
+test('cascade deletes world entries when character removed', () async {
+  final db = await createTestDatabase();
+  final charId = await db.charactersDao.insertCharacter(testCharacter);
+  await db.worldEntriesDao.insertEntry(WorldEntry(characterId: charId, ...));
+  await db.charactersDao.deleteCharacter(charId);
+  final entries = await db.worldEntriesDao.getEntriesForCharacter(charId);
+  expect(entries, isEmpty);
+});
+```
+
+---
+
+## 5. UI 集成
+
+### 5.1 角色创建/编辑页面
+
+`CharacterFormScreen` 包含：
+- 基本信息表单（名称、头像、人格描述）
+- `ExpressionMapEditor` 组件
+- 世界书列表（`WorldBookList`）
+- 预览区域：显示当前情绪默认 Emoji
+
+### 5.2 预览实时生效
+
+使用 `Riverpod` 管理本地编辑状态，当修改表情映射时，预览区域的 Emoji 立即变化。
+
+```dart
+class CharacterFormProvider extends StateNotifier<CharacterFormState> {
+  // ...
+  void updateExpression(String emotion, String emoji) {
+    state = state.copyWith(
+      expressionMap: {...state.expressionMap, emotion: emoji},
+    );
+  }
+}
+```
+
+### 5.3 角色卡片预览情感
+
+在角色列表或对话选择页，每个角色卡片使用其当前默认情绪（如“开心”）显示对应 Emoji 头像角标。
+
+```dart
+class CharacterCard extends StatelessWidget {
+  final Character character;
+  // ...
+  Widget build(BuildContext context) {
+    final map = resolveExpressionMap(character.expressionMap);
+    final defaultEmoji = map['开心'] ?? map.values.first;
+    return Card(
+      child: Stack(
+        children: [
+          // 头像
+          // 角标 Emoji
+          Positioned(bottom: 0, right: 0, child: Text(defaultEmoji, style: TextStyle(fontSize: 24))),
+        ],
+      ),
+    );
+  }
+}
+```
+
+---
+
+## 6. 测试策略
+
+| 层 | 测试内容 | 工具 |
+|---|---|---|
+| 单元测试 | 表情映射合并、条件验证、级联删除 | `flutter_test` + `mocktail` |
+| Widget 测试 | 编辑器交互、角色卡片渲染 | `flutter_test` |
+| 集成测试 | 创建完整角色 → 世界书关联 → 对话中使用 | `integration_test` |
+
+**集成测试流程示例：**
+
+1. 启动应用，导航至角色管理。
+2. 点击“新建角色”，输入名称、人格，修改“愤怒”情绪为自定义 Emoji。
+3. 添加一条世界书条目（keyword 模式，触发词“宝剑”）。
+4. 保存角色。
+5. 开启新对话，选择该角色。
+6. 发送包含“宝剑”的消息，验证提示词中注入世界书内容。
+7. 发送触发愤怒的消息，验证 AI 回复以自定义 Emoji 显示。
+
+---
+
+## 7. 示例：构建一个完整的盗贼角色
+
+### 7.1 需求
+
+- 名称：影刃
+- 人格：狡猾、机敏、擅长潜行，说话常带讽刺。
+- 自定义情绪：将“得意”映射为 `🗡️`（表示亮出匕首）。
+- 世界书条目：
+  - 关键词 `宝藏` → 触发内容：“影刃对宝藏有着敏锐的嗅觉，眼中闪过一丝贪婪。”
+  - 场景 `timeOfDay=night` → 触发内容：“夜幕是影刃最好的掩护，行动更加大胆。”
+
+### 7.2 构建步骤
+
+1. 打开角色创建页面。
+2. 填写名称、人格描述。
+3. 进入情绪映射编辑器，找到“得意”，点击后输入 `🗡️`。
+4. 切换到世界书标签页，新建条目：
+   - 关键词：`宝藏`，内容：…，模式 `keyword`。
+   - 关键词留空，条件：`{"timeOfDay":"night"}`，内容：…，模式 `scene`。
+5. 保存。
+6. 在对话中测试：
+   - 发送“前面好像有宝藏”，应看到世界书注入和角色贪婪的反应。
+   - 当场景变为夜晚时，提示词自动加入夜幕掩护描述。
+
+---
+
+## 8. 代码组织与约定
+
+所有人物卡高级构建相关的代码放置于：
+- `lib/features/characters/` 下的 `data/`, `domain/`, `presentation/`, `riverpod/`
+- `lib/core/expression_map.dart` 提供默认映射
+- `lib/core/prompt/world_entry_selector.dart` 负责条件匹配
+
+遵循分层架构，确保测试覆盖率达到 **85% 以上**。
+
+---
+
+通过上述设计，“话本”的人物卡不再是一段静态文本，而是一个多维动态配置，最大化叙事引擎的潜力。
