@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'message_bubble.dart';
 import 'emoji_picker.dart';
 import '../riverpod/chat_provider.dart';
+import 'package:huaben/core/api/api_config.dart';
 import 'package:huaben/core/database/database.dart';
 import 'package:huaben/core/expression_map.dart';
 import 'package:huaben/features/chat/data/chat_repository.dart';
@@ -138,17 +139,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return AppBar(
       backgroundColor: theme.colorScheme.surface.withValues(alpha: 0.9),
       leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
-      title: Row(mainAxisSize: MainAxisSize.min, children: [
-        CircleAvatar(radius: 16, backgroundColor: theme.colorScheme.primaryContainer,
-          child: Text(char?.avatar ?? char?.name[0] ?? '?',
-              style: TextStyle(fontSize: 14, color: theme.colorScheme.onPrimaryContainer))),
-        const SizedBox(width: 8),
-        Flexible(child: Text(char?.name ?? '角色', style: const TextStyle(fontSize: 17), overflow: TextOverflow.ellipsis)),
-      ]),
+      title: GestureDetector(
+        onTap: _showModelPicker,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          CircleAvatar(radius: 14, backgroundColor: theme.colorScheme.primaryContainer,
+            child: Text(char?.avatar ?? char?.name[0] ?? '?',
+                style: TextStyle(fontSize: 12, color: theme.colorScheme.onPrimaryContainer))),
+          const SizedBox(width: 8),
+          Flexible(child: Text(char?.name ?? '角色', style: const TextStyle(fontSize: 16), overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 6),
+          Icon(Icons.expand_more, size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
+        ]),
+      ),
       actions: [
+        _buildModelChip(theme),
         IconButton(icon: const Icon(Icons.settings_outlined, size: 22),
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ApiSettingsScreen()))),
       ],
+    );
+  }
+
+  Widget _buildModelChip(ThemeData theme) {
+    return FutureBuilder<String>(
+      future: ApiConfig.getModel(),
+      builder: (_, snap) {
+        final model = snap.data ?? '';
+        final display = model.length > 12 ? '${model.substring(0, 12)}...' : model;
+        return GestureDetector(
+          onTap: _showModelPicker,
+          child: Container(
+            margin: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(display, style: TextStyle(fontSize: 11, color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showModelPicker() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => _ModelPickerSheet(onModelChanged: () => setState(() {})),
     );
   }
 
@@ -236,5 +273,99 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       '生气' || '厌恶' => Colors.red,
       _ => Colors.blue,
     };
+  }
+}
+
+class _ModelPickerSheet extends StatefulWidget {
+  final VoidCallback onModelChanged;
+  const _ModelPickerSheet({required this.onModelChanged});
+
+  @override
+  State<_ModelPickerSheet> createState() => _ModelPickerSheetState();
+}
+
+class _ModelPickerSheetState extends State<_ModelPickerSheet> {
+  String _provider = 'DeepSeek';
+  String _model = '';
+  String _customModel = '';
+  bool _custom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final m = await ApiConfig.getModel();
+    final p = await ApiConfig.getProvider();
+    bool found = false;
+    for (final prov in allProviders) {
+      for (final mod in prov.models) {
+        if (mod.modelId == m) { _provider = prov.name; _model = m; found = true; break; }
+      }
+      if (found) break;
+    }
+    if (!found) { _custom = true; _customModel = m; _model = m; }
+    setState(() { _provider = p; if (!found) _provider = p; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final models = ApiConfig.getModelsForProvider(_provider);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2)))),
+        const SizedBox(height: 16),
+        const Text('切换模型', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text('切换后立即对新消息生效', style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withValues(alpha: 0.5))),
+        const SizedBox(height: 12),
+
+        // Provider selector
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
+          children: allProviders.map((p) {
+            final sel = _provider == p.name;
+            return Padding(padding: const EdgeInsets.only(right: 8),
+              child: FilterChip(
+                label: Text('${p.emoji} ${p.name}'),
+                selected: sel,
+                onSelected: (_) { ApiConfig.applyProvider(p); setState(() { _provider = p.name; _custom = false; if (p.models.isNotEmpty) _model = p.models.first.modelId; }); },
+              ));
+          }).toList(),
+        )),
+        const SizedBox(height: 12),
+
+        if (!_custom) ...[
+          ...models.map((m) {
+            final sel = _model == m.modelId;
+            return ListTile(
+              title: Row(children: [
+                Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                if (m.hasReasoning) ...[const SizedBox(width: 6),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
+                    child: const Text('思维链', style: TextStyle(fontSize: 10, color: Colors.amber)))],
+              ]),
+              subtitle: Text(m.description, style: const TextStyle(fontSize: 12)),
+              trailing: sel ? Icon(Icons.check_circle, color: theme.colorScheme.primary, size: 20) : null,
+              onTap: () { ApiConfig.applyModel(m.modelId); setState(() => _model = m.modelId); widget.onModelChanged(); Navigator.pop(context); },
+            );
+          }),
+        ],
+
+        SwitchListTile(title: const Text('自定义模型'), value: _custom, onChanged: (v) => setState(() => _custom = v), contentPadding: EdgeInsets.zero),
+        if (_custom)
+          TextField(
+            decoration: InputDecoration(hintText: '输入模型名称', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+            onChanged: (v) => _customModel = v,
+            onSubmitted: (v) async { await ApiConfig.setModel(v.trim()); widget.onModelChanged(); Navigator.pop(context); },
+          ),
+
+        const SizedBox(height: 8),
+      ]),
+    );
   }
 }
