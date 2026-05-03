@@ -2,6 +2,29 @@
 
 > 一个会讲故事、懂情绪的 AI 角色扮演应用。全栈本地化，Flutter+Dart 实现。
 
+<p align="center">
+  <a href="https://github.com/Gityeyihong/Storytelling_Book_Move/releases"><img src="https://img.shields.io/badge/下载-APK%E5%AE%89%E8%A3%85%E5%8C%85-blue?style=for-the-badge" alt="Download APK"></a>
+  <a href="https://github.com/Gityeyihong/Storytelling_Book_Move/releases/latest"><img src="https://img.shields.io/github/v/release/Gityeyihong/Storytelling_Book_Move?style=for-the-badge" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License"></a>
+</p>
+
+## 下载安装
+
+**[⬇️ 点击下载最新 APK](https://github.com/Gityeyihong/Storytelling_Book_Move/releases/latest)**
+
+👉 进入 [Releases 页面](https://github.com/Gityeyihong/Storytelling_Book_Move/releases) → 展开 Assets → 下载 `app-debug.apk`
+
+### 安装到手机
+
+```bash
+# MuMu模拟器
+adb connect 127.0.0.1:7555    # 经典版
+adb connect 127.0.0.1:16384   # MuMu 12
+adb install app-debug.apk
+
+# 或直接传APK到手机点击安装
+```
+
 ---
 
 ## 目录
