@@ -1,8 +1,20 @@
+/// 角色管理主界面
+///
+/// 提供角色的创建、编辑、删除、选择功能，
+/// 以及角色关联的世界书条目的展示和管理。
+/// 包含一个三步引导式创建向导（基础信息 → AI辅助生成 → 世界书配置）。
+/// 支持通过 AI API 自动生成角色卡和世界观设定。
+///
+/// 设计决策：
+/// - 使用 ConsumerStatefulWidget 以同时访问 Riverpod 状态和本地 State
+/// - 创建/编辑向导使用底部弹出面板（ModalBottomSheet）以减少页面跳转
+/// - AI 生成功能为可选增强，非必需依赖
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:drift/drift.dart' hide Column;
+import 'package:drift/drift.dart' hide Column; // 避免与 Flutter 的 Column widget 冲突
 import 'package:dio/dio.dart';
 import 'package:huaben/core/database/database.dart';
 import 'package:huaben/core/api/api_config.dart';
@@ -10,6 +22,10 @@ import 'package:huaben/features/chat/data/chat_repository.dart';
 import 'package:huaben/features/chat/riverpod/chat_provider.dart';
 import '../riverpod/character_provider.dart';
 
+/// 角色管理屏幕 Widget
+///
+/// 作为角色功能的入口页面，显示角色卡片列表，
+/// 支持选择角色、弹出创建/编辑引导、确认删除等交互。
 class CharacterScreen extends ConsumerStatefulWidget {
   const CharacterScreen({super.key});
 
@@ -17,23 +33,36 @@ class CharacterScreen extends ConsumerStatefulWidget {
   ConsumerState<CharacterScreen> createState() => _CharacterScreenState();
 }
 
+/// 角色管理屏幕状态
+///
+/// 维护本地的角色列表缓存、世界书缓存和加载状态。
+/// 通过 Riverpod 与全局角色状态保持同步。
 class _CharacterScreenState extends ConsumerState<CharacterScreen> {
+  /// 本地缓存的角色列表
   List<Character> _characters = [];
+  /// 世界书缓存：角色ID → 该角色的世界书条目列表
   Map<int, List<WorldEntry>> _worldBooks = {};
+  /// 是否正在加载数据
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    // 在首帧渲染后异步加载数据，避免在 build 期间触发 setState
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  /// 加载角色列表及关联的世界书数据
+  ///
+  /// 从数据库加载全部角色，再逐个拉取每个角色的世界书条目。
+  /// 加载完成后更新本地状态以触发 UI 重建。
   Future<void> _load() async {
     final notifier = ref.read(characterProvider.notifier);
     await notifier.loadCharacters();
     final state = ref.read(characterProvider);
     setState(() => _characters = state.characters);
 
+    // 加载每个角色的世界书条目
     final repo = ref.read(chatRepositoryProvider);
     if (repo != null) {
       final map = <int, List<WorldEntry>>{};
@@ -47,11 +76,15 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
     }
   }
 
+  /// 显示角色创建向导
+  ///
+  /// 以底部弹出面板方式展示三步向导，
+  /// 完成后关闭面板并重新加载列表。
   void _showCreateWizard() {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      enableDrag: false,
+      enableDrag: false, // 禁用下滑关闭，防止误操作丢失未保存数据
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -62,6 +95,10 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
     );
   }
 
+  /// 显示角色编辑向导
+  ///
+  /// [char] 要编辑的已有角色对象。
+  /// 向导会预填充现有数据，传入已有的世界书条目以供修改。
   void _showEditWizard(Character char) {
     showModalBottomSheet(
       context: context,
@@ -101,6 +138,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _characters.isEmpty
+              // 空状态提示
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -118,6 +156,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                     ],
                   ),
                 )
+              // 角色卡片列表
               : ListView.builder(
                   padding: const EdgeInsets.all(12),
                   itemCount: _characters.length,
@@ -133,6 +172,13 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
     );
   }
 
+  /// 构建单个角色卡片
+  ///
+  /// [char] 角色数据对象
+  /// [isSelected] 该角色是否为当前选中角色
+  /// [worldEntries] 该角色关联的世界书条目列表
+  ///
+  /// 卡片包含头像、名称、人格摘要、世界书标签以及编辑/删除操作菜单。
   Widget _buildCharacterCard(BuildContext context, Character char,
       bool isSelected, List<WorldEntry> worldEntries) {
     final theme = Theme.of(context);
@@ -143,6 +189,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
+          // 选中状态显示高亮边框
           color: isSelected ? theme.colorScheme.primary : Colors.transparent,
           width: isSelected ? 2 : 0,
         ),
@@ -157,6 +204,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
             children: [
               Row(
                 children: [
+                  // 头像：优先使用 avatar 字段，否则取名字首字
                   CircleAvatar(
                     radius: 26,
                     backgroundColor: theme.colorScheme.primaryContainer,
@@ -176,6 +224,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                                 style: const TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w600)),
+                            // 选中状态显示勾选图标
                             if (isSelected) ...[
                               const SizedBox(width: 6),
                               Icon(Icons.check_circle,
@@ -184,6 +233,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                             ],
                           ],
                         ),
+                        // 人格描述，最多显示2行
                         Text(char.personality,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -194,6 +244,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                       ],
                     ),
                   ),
+                  // 弹出菜单：编辑 / 删除
                   PopupMenuButton<String>(
                     onSelected: (a) {
                       if (a == 'edit') _showEditWizard(char);
@@ -209,6 +260,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                   ),
                 ],
               ),
+              // 展示世界书条目标签（仅在有条目时显示）
               if (worldEntries.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Wrap(
@@ -224,7 +276,7 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '📖 ${e.key}',
+                        '\u{1F4D6} ${e.key}', // 📖 图标 + 条目名称
                         style: TextStyle(
                           fontSize: 10,
                           color: theme.colorScheme.onTertiaryContainer,
@@ -241,6 +293,11 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
     );
   }
 
+  /// 弹出删除确认对话框
+  ///
+  /// [char] 待删除的角色对象。
+  /// 对话框包含取消和确认两个按钮，
+  /// 确认后调用 notifier 执行删除并重新加载列表。
   void _confirmDelete(Character char) {
     showDialog(
       context: context,
@@ -266,10 +323,20 @@ class _CharacterScreenState extends ConsumerState<CharacterScreen> {
   }
 }
 
-// Character creation wizard with integrated world book
+/// 角色创建/编辑向导（含世界书集成）
+///
+/// 使用三步引导式流程：
+/// 1. 基础信息（名称、人格、头像、情绪映射）
+/// 2. AI 辅助生成（可选，需配置 API）
+/// 3. 世界书配置（世界观条目管理）
+///
+/// 通过底部弹出面板展示，占用约 92% 屏幕高度。
 class _CharacterWizard extends ConsumerStatefulWidget {
+  /// 编辑模式下传入的已有角色数据
   final Character? existing;
+  /// 编辑模式下传入的已有世界书条目
   final List<WorldEntry> existingWorldEntries;
+  /// 保存完成后的回调
   final VoidCallback onComplete;
 
   const _CharacterWizard({
@@ -282,23 +349,34 @@ class _CharacterWizard extends ConsumerStatefulWidget {
   ConsumerState<_CharacterWizard> createState() => _CharacterWizardState();
 }
 
+/// 角色向导状态管理
+///
+/// 管理三步表单的文本控制器、世界书条目列表、AI 生成状态等。
+/// 在编辑模式下预填充现有数据。
 class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
+  /// 当前步骤索引 (0=基础信息, 1=AI生成, 2=世界书)
   int _step = 0;
+  /// 角色名称输入控制器
   final _nameCtrl = TextEditingController();
+  /// 人格描述输入控制器
   final _personalityCtrl = TextEditingController();
+  /// 头像 Emoji 输入控制器
   final _avatarCtrl = TextEditingController();
+  /// 自定义情绪映射 JSON 输入控制器
   final _exprCtrl = TextEditingController();
 
-  // World entries
+  /// 世界书条目数据列表
   final List<_WorldEntryData> _worldEntries = [];
 
-  // AI generation
+  /// AI 生成是否正在进行中
   bool _aiGenerating = false;
+  /// AI 生成的用户输入提示词
   String _genPrompt = '';
 
   @override
   void initState() {
     super.initState();
+    // 编辑模式下预填充已有数据
     if (widget.existing != null) {
       _nameCtrl.text = widget.existing!.name;
       _personalityCtrl.text = widget.existing!.personality;
@@ -324,6 +402,11 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     super.dispose();
   }
 
+  /// 通过 AI API 自动生成角色卡
+  ///
+  /// 使用用户输入的描述提示词，调用配置的 AI API（如 DeepSeek）
+  /// 生成包含名称、人格、头像、世界书条目的 JSON 数据。
+  /// 生成前检查 API 配置是否完整，生成结果自动填充到表单。
   Future<void> _aiGenerate() async {
     final prompt = _genPrompt.trim();
     if (prompt.isEmpty) return;
@@ -331,6 +414,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     setState(() => _aiGenerating = true);
 
     try {
+      // 检查 API 是否已配置
       final isConfigured = await ApiConfig.isConfigured();
       if (!isConfigured) {
         if (mounted) {
@@ -342,15 +426,18 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
         return;
       }
 
+      // 读取 API 配置参数
       final endpoint = await ApiConfig.getEndpoint();
       final apiKey = await ApiConfig.getApiKey();
       final model = await ApiConfig.getModel();
 
+      // 创建 HTTP 客户端
       final dio = Dio(BaseOptions(
         connectTimeout: const Duration(seconds: 30),
         receiveTimeout: const Duration(seconds: 30),
       ));
 
+      // 发送 AI 生成请求
       final response = await dio.post(
         endpoint,
         data: {
@@ -385,12 +472,13 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
 
       final data = response.data;
       final content = data['choices']?[0]?['message']?['content'] ?? '';
-      // Extract JSON
+      // 从 AI 回复中提取 JSON 块
       final jsonStart = content.indexOf('{');
       final jsonEnd = content.lastIndexOf('}');
       if (jsonStart >= 0 && jsonEnd > jsonStart) {
         final jsonStr = content.substring(jsonStart, jsonEnd + 1);
         final json = jsonDecode(jsonStr) as Map<String, dynamic>;
+        // 将解析结果填充到表单控制器
         _nameCtrl.text = json['name'] ?? '';
         _personalityCtrl.text = json['personality'] ?? '';
         _avatarCtrl.text = json['avatar'] ?? '';
@@ -416,7 +504,14 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     setState(() => _aiGenerating = false);
   }
 
+  /// 保存角色数据到数据库
+  ///
+  /// 处理新建和编辑两种模式：
+  /// - 新建模式：调用 notifier.addCharacter 后获取新角色 ID
+  /// - 编辑模式：更新现有角色数据并删除旧世界书后重建
+  /// 保存完成后保存世界书条目并通过 onComplete 回调通知父组件。
   Future<void> _save() async {
+    // 必填字段校验
     if (_nameCtrl.text.trim().isEmpty || _personalityCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('名称和人格描述不能为空')),
@@ -428,10 +523,13 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     int charId;
 
     if (widget.existing != null) {
+      // --- 编辑模式 ---
       charId = widget.existing!.id;
+      // 更新角色基本信息
       await notifier.updateCharacter(widget.existing!.copyWith(
         name: _nameCtrl.text.trim(),
         personality: _personalityCtrl.text.trim(),
+        // trim 后为空字符串视为 null，避免写入空 Value
         avatar: Value(_avatarCtrl.text.trim().isEmpty
             ? null
             : _avatarCtrl.text.trim()),
@@ -439,7 +537,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
             ? null
             : _exprCtrl.text.trim()),
       ));
-      // Delete old world entries
+      // 删除旧的世界书条目，准备重建
       final repo = ref.read(chatRepositoryProvider);
       if (repo != null) {
         final oldEntries = await repo.getWorldEntries(charId);
@@ -448,6 +546,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
         }
       }
     } else {
+      // --- 新建模式 ---
       await notifier.addCharacter(
         name: _nameCtrl.text.trim(),
         personality: _personalityCtrl.text.trim(),
@@ -458,6 +557,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
             ? null
             : _exprCtrl.text.trim(),
       );
+      // 获取新建角色的 ID（取列表最后一项）
       final state = ref.read(characterProvider);
       final newest = state.characters.isNotEmpty
           ? state.characters.last
@@ -465,7 +565,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
       charId = newest?.id ?? -1;
     }
 
-    // Save world entries
+    // 保存世界书条目（仅当 repo 可用且角色 ID 有效）
     final repo = ref.read(chatRepositoryProvider);
     if (repo != null && charId > 0) {
       for (final e in _worldEntries) {
@@ -475,6 +575,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
             key: e.key,
             content: e.content,
             triggerMode: e.triggerMode,
+            // "始终触发"模式下不需要 condition
             condition: e.triggerMode == 'always' ? null : e.condition,
           );
         }
@@ -484,10 +585,14 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     widget.onComplete();
   }
 
+  /// 添加一条空白世界书条目到列表
   void _addWorldEntry() {
     setState(() => _worldEntries.add(_WorldEntryData()));
   }
 
+  /// 移除指定位置的世界书条目
+  ///
+  /// [index] 要移除的条目的列表索引
   void _removeWorldEntry(int index) {
     setState(() => _worldEntries.removeAt(index));
   }
@@ -498,11 +603,13 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
+      // 占约 92% 屏幕高度，留出顶部空间
       height: MediaQuery.of(context).size.height * 0.92,
+      // 键盘弹起时向上位移
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Column(
         children: [
-          // Step indicator
+          // 步骤指示器
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
             child: Row(
@@ -518,23 +625,26 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
             ),
           ),
           const Divider(),
+          // 可滚动的步骤内容区域
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: _buildStepContent(theme),
             ),
           ),
-          // Bottom buttons
+          // 底部操作按钮
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
             child: Row(
               children: [
+                // 非第一步时显示"上一步"按钮
                 if (_step > 0)
                   OutlinedButton(
                     onPressed: () => setState(() => _step--),
                     child: const Text('上一步'),
                   ),
                 const Spacer(),
+                // 非最后一步显示"下一步"，最后一步显示"保存/创建"
                 if (_step < 2)
                   FilledButton(
                     onPressed: () => setState(() => _step++),
@@ -553,9 +663,14 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     );
   }
 
+  /// 构建步骤指示器圆点
+  ///
+  /// [step] 该圆点对应的步骤编号
+  /// [label] 步骤名称
+  /// 已完成的步骤显示勾号，当前步骤高亮放大，未到达的步骤显示编号。
   Widget _stepDot(int step, String label) {
-    final active = _step >= step;
-    final current = _step == step;
+    final active = _step >= step; // 步骤是否已完成或当前
+    final current = _step == step; // 是否为当前步骤
     final theme = Theme.of(context);
     return Column(
       children: [
@@ -584,6 +699,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     );
   }
 
+  /// 根据当前步骤返回对应的内容 Widget
   Widget _buildStepContent(ThemeData theme) {
     switch (_step) {
       case 0:
@@ -597,6 +713,13 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     }
   }
 
+  /// 第一步：基础信息表单
+  ///
+  /// 包含四个输入字段：
+  /// - 角色名称（必填）
+  /// - 人格描述（必填，多行）
+  /// - 头像 Emoji（可选）
+  /// - 自定义情绪映射 JSON（可选）
   Widget _buildBasicInfo(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,7 +754,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
           controller: _avatarCtrl,
           decoration: InputDecoration(
             labelText: '头像 Emoji',
-            hintText: '例如：🌸 或 👧',
+            hintText: '例如：\u{1F338} 或 \u{1F467}',
             border:
                 OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             prefixIcon: const Icon(Icons.face),
@@ -642,7 +765,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
           controller: _exprCtrl,
           decoration: InputDecoration(
             labelText: '自定义情绪映射 JSON（可选）',
-            hintText: '{"开心":"🎉","悲伤":"💔"}',
+            hintText: '{"开心":"\u{1F389}","悲伤":"\u{1F494}"}',
             border:
                 OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             prefixIcon: const Icon(Icons.emoji_emotions),
@@ -652,6 +775,11 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     );
   }
 
+  /// 第二步：AI 辅助生成
+  ///
+  /// 提供文本输入框用于描述期望的角色特征，
+  /// 点击按钮后调用 AI API 自动生成角色卡数据。
+  /// 下方展示生成结果的预览卡片。
   Widget _buildAiGeneration(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -677,6 +805,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
           width: double.infinity,
           height: 44,
           child: FilledButton.icon(
+            // 生成中禁用按钮
             onPressed: _aiGenerating ? null : _aiGenerate,
             icon: _aiGenerating
                 ? const SizedBox(
@@ -688,7 +817,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
           ),
         ),
         const SizedBox(height: 16),
-        // Preview
+        // 生成结果预览卡片（仅在有内容时显示）
         if (_nameCtrl.text.isNotEmpty) ...[
           Container(
             padding: const EdgeInsets.all(12),
@@ -711,7 +840,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
                       backgroundColor: theme.colorScheme.primaryContainer,
                       child: Text(_avatarCtrl.text.isEmpty
                           ? _nameCtrl.text.isNotEmpty
-                              ? _nameCtrl.text[0]
+                              ? _nameCtrl.text[0] // 取名字首字作为头像
                               : '?'
                           : _avatarCtrl.text,
                           style: TextStyle(
@@ -745,6 +874,11 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     );
   }
 
+  /// 第三步：世界书配置
+  ///
+  /// 管理角色关联的世界观设定条目。
+  /// 每条条目包含：名称、详细描述、触发模式（关键词/场景/始终）。
+  /// 支持添加、删除条目，条目以卡片形式展示。
   Widget _buildWorldBook(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -777,6 +911,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.3))),
           )
         else
+          // 为每个世界书条目构建编辑卡片
           ...List.generate(_worldEntries.length, (i) {
             final e = _worldEntries[i];
             return Card(
@@ -803,6 +938,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
                             onChanged: (v) => e.key = v,
                           ),
                         ),
+                        // 触发模式切换标签
                         _triggerChip(e),
                         IconButton(
                           icon: const Icon(Icons.close, size: 18),
@@ -822,6 +958,7 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
                       style: const TextStyle(fontSize: 13),
                       onChanged: (v) => e.content = v,
                     ),
+                    // 非"始终"模式下显示触发条件输入框
                     if (e.triggerMode != 'always')
                       TextField(
                         controller:
@@ -846,10 +983,15 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
     );
   }
 
+  /// 构建触发模式切换标签
+  ///
+  /// [e] 世界书条目数据对象。
+  /// 点击可循环切换触发模式：keyword → scene → always → keyword
   Widget _triggerChip(_WorldEntryData e) {
     return GestureDetector(
       onTap: () {
         final modes = ['keyword', 'scene', 'always'];
+        // 循环取下一个模式
         final idx = (modes.indexOf(e.triggerMode) + 1) % 3;
         setState(() => e.triggerMode = modes[idx]);
       },
@@ -860,10 +1002,11 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
+          // 根据当前模式显示对应的图标和标签
           switch (e.triggerMode) {
-            'keyword' => '🔑 关键词',
-            'scene' => '🎬 场景',
-            _ => '📌 始终',
+            'keyword' => '\u{1F511} 关键词',
+            'scene' => '\u{1F3AC} 场景',
+            _ => '\u{1F4CC} 始终',
           },
           style: const TextStyle(fontSize: 10),
         ),
@@ -872,12 +1015,26 @@ class _CharacterWizardState extends ConsumerState<_CharacterWizard> {
   }
 }
 
+/// 世界书条目数据模型
+///
+/// 用于向导内部的世界书条目管理，所有字段均为可变的 String，
+/// 方便直接在 TextField 的 onChanged 回调中双向绑定。
 class _WorldEntryData {
+  /// 条目名称/键
   String key;
+  /// 条目详细内容
   String content;
+  /// 触发模式：keyword（关键词触发）| scene（场景触发）| always（始终触发）
   String triggerMode;
+  /// 触发条件 JSON 字符串，always 模式下为空
   String condition;
 
+  /// 构造世界书条目数据
+  ///
+  /// [key] 默认为空字符串
+  /// [content] 默认为空字符串
+  /// [triggerMode] 默认为 'keyword'
+  /// [condition] 默认为空字符串
   _WorldEntryData({
     this.key = '',
     this.content = '',
